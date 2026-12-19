@@ -1,0 +1,42 @@
+#!/bin/bash
+# Правая панель, когда ни одна сессия не открыта.
+stty -echo -icanon 2>/dev/null
+printf '\033[?25l'
+draw() {
+  clear
+  local a=$'\033[38;5;173m' d=$'\033[38;5;245m' b=$'\033[1m' r=$'\033[0m'
+  local y=$(( $(tput lines) / 2 - 7 )); [ $y -lt 1 ] && y=1
+  for _ in $(seq 1 $y); do echo; done
+  cat <<EOF
+      ${a} ▐▛███▜▌${r}
+      ${a}▝▜█████▛▘${r}   ${b}MyOS${r}  ${d}— все сессии Claude Code в одном окне${r}
+      ${a}  ▘▘ ▝▝${r}
+
+     ${b}Слева${r} проекты и сессии. Выбери стрелками и нажми ⏎
+     или просто кликни мышкой.
+
+       ${b}a${r}   добавить проект        ${b}n${r}   новая сессия
+       ${b}h${r}   прошлые сессии         ${b}?${r}   все клавиши
+       ${b}Ctrl+\\${r}  переключиться панель ⇄ Claude
+
+       ${b}⌥↑ ⌥↓${r}  соседняя сессия      ${b}⌥1…9${r}  сессия по номеру
+       ${b}⌥G${r}     кто ждёт ответа       ${b}⌥N${r}    новая сессия
+
+     ${d}Окно можно просто закрыть — сессии продолжат работать.
+     Вернуться: снова набери  myos${r}
+EOF
+  if ! option_is_meta; then
+    printf '\n     \033[38;5;221m⚠ Клавиши с ⌥ пока не работают.\033[0m Включи один раз:\n'
+    printf '       Терминал → Настройки → Профили → Клавиатура →\n'
+    printf '       ☑ «Использовать Option как Meta-клавишу»\n'
+  fi
+}
+option_is_meta() {
+  [ "$TERM_PROGRAM_HOST" != "Apple_Terminal" ] && return 0
+  local prof plist="$HOME/Library/Preferences/com.apple.Terminal.plist"
+  prof="$(defaults read com.apple.Terminal "Default Window Settings" 2>/dev/null)" || return 0
+  [ "$(/usr/libexec/PlistBuddy -c "Print ':Window Settings:${prof}:useOptionAsMetaKey'" "$plist" 2>/dev/null)" = "true" ]
+}
+trap draw WINCH
+draw
+while true; do read -r -s -n 1 -t 3600 _ ; done

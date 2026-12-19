@@ -1,0 +1,29 @@
+#!/bin/bash
+# Запускает claude для сессии MyOS: передаёт id сессии хукам и чистит метки родительской сессии Claude Code.
+sid="$1"; shift
+export MYOS_SID="$sid"
+export MYOS_PORT="${MYOS_PORT:-7717}"
+MYOS_TOKEN="$(cat "$HOME/.myos/token" 2>/dev/null)"
+export MYOS_TOKEN
+export TERM_PROGRAM="${TERM_PROGRAM:-tmux}"
+
+# если tmux-сервер MyOS запустили изнутри Claude Code — не тащим его метки и прокси песочницы
+if [ -n "$CLAUDECODE$CLAUDE_CODE_SESSION_ID" ]; then
+  for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy ALL_PROXY all_proxy; do
+    case "${!v}" in http://127.0.0.1*|http://localhost*) unset "$v" ;; esac
+  done
+fi
+unset CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SSE_PORT \
+  CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_EXECPATH \
+  CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED
+
+api="http://127.0.0.1:$MYOS_PORT"
+claude "$@"
+code=$?
+curl -s -m 2 -o /dev/null "$api/exit?sid=$sid&code=$code&token=$MYOS_TOKEN"
+
+printf '\n\033[2m— Claude закрыт (код %s). Нажми Enter, чтобы запустить снова —\033[0m\n' "$code"
+read -r _
+curl -s -m 2 -o /dev/null "$api/respawn?sid=$sid&token=$MYOS_TOKEN" || {
+  echo "MyOS не отвечает. Перезапусти: myos"; read -r _
+}

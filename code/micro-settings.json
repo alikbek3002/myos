@@ -1,0 +1,13 @@
+{
+  "colorscheme": "monokai",
+  "mouse": true,
+  "clipboard": "external",
+  "savecursor": true,
+  "diffgutter": true,
+  "tabsize": 2,
+  "tabstospaces": true,
+  "softwrap": true,
+  "scrollbar": true,
+  "statusformatl": "$(filename) $(modified)· строка $(line):$(col)",
+  "statusformatr": "^S сохр · ^Q назад"
+}

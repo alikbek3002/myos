@@ -1,0 +1,14 @@
+# в шрифте Терминала (SF Mono) нет значков Nerd Font — выключаем их, чтобы не было квадратиков
+[status]
+sep_left  = { open = "", close = "" }
+sep_right = { open = "", close = "" }
+
+[icon]
+globs = []
+dirs  = []
+files = []
+exts  = []
+conds = []
+
+[indicator]
+padding = { open = "", close = "" }

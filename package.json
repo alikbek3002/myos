@@ -1,0 +1,13 @@
+{
+  "name": "myos",
+  "version": "0.2.0",
+  "description": "MyOS — все сессии Claude Code в одном окне терминала (tmux + левая панель на Node)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alikbek3002/myos.git"
+  },
+  "bin": {
+    "myos": "bin/myos"
+  }
+}

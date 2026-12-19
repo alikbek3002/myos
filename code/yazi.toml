@@ -1,0 +1,7 @@
+# yazi в MyOS: две колонки (файлы + предпросмотр), папки сверху
+[mgr]
+ratio = [0, 3, 4]
+sort_by = "natural"
+sort_dir_first = true
+show_hidden = false
+show_symlink = true

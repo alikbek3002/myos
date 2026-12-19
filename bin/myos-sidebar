@@ -1,0 +1,10 @@
+#!/bin/bash
+# Левая панель MyOS. Если упадёт — поднимется сама, сессии Claude при этом не трогаются.
+APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+while true; do
+  node "$APP_DIR/sidebar.js"
+  code=$?
+  [ $code -eq 0 ] && exit 0
+  printf '\033[0m\033[2J\033[HПанель упала (код %s), перезапускаю…\nЛог: ~/.myos/sidebar.log\n' "$code"
+  sleep 1
+done

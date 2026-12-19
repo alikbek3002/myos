@@ -1,0 +1,53 @@
+#!/bin/bash
+# MyOS — все сессии Claude Code в одном окне терминала.
+#   myos          открыть (если уже запущено — вернуться к своим сессиям)
+#   myos stop     закрыть MyOS и все сессии (история сохранится)
+#   myos restart  перезапустить MyOS
+#   myos status   запущено ли
+#   myos logs     лог левой панели
+
+SELF="$(readlink -f "$0")"
+APP_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
+DATA="$HOME/.myos"
+SOCK="${MYOS_SOCKET:-myos}"
+mkdir -p "$DATA"
+
+T() { tmux -L "$SOCK" -f "$APP_DIR/tmux.conf" "$@"; }
+running() { T has-session -t myos 2>/dev/null; }
+
+need() {
+  command -v tmux >/dev/null || { echo "Нужен tmux: brew install tmux" >&2; exit 1; }
+  command -v claude >/dev/null || { echo "Не нашёл claude — сначала установи Claude Code" >&2; exit 1; }
+  command -v node >/dev/null || { echo "Нужен Node.js" >&2; exit 1; }
+}
+
+start() {
+  need
+  local cols lines
+  cols=$(tput cols 2>/dev/null || echo 180); lines=$(tput lines 2>/dev/null || echo 50)
+  # внутри tmux TERM_PROGRAM меняется — запомним, в каком терминале открыли MyOS
+  export TERM_PROGRAM_HOST="${TERM_PROGRAM:-}"
+  # фоновая сессия, где живут Claude, пока их не видно
+  T new-session -d -s myos-bg -n hold -x "$cols" -y "$lines" "tail -f /dev/null"
+  # главное окно: слева панель (она сама добавит правую часть)
+  T new-session -d -s myos -n main -x "$cols" -y "$lines" "$APP_DIR/bin/myos-sidebar"
+  T select-pane -t myos:main.0
+}
+
+attach() {
+  if [ -n "$TMUX" ]; then
+    # уже внутри tmux — откроем MyOS в новом окне Терминала, чтобы не вкладывать tmux в tmux
+    osascript -e "tell application \"Terminal\" to do script \"$SELF\"" >/dev/null && exit 0
+  fi
+  exec env -u TMUX tmux -L "$SOCK" -f "$APP_DIR/tmux.conf" attach -t myos
+}
+
+case "${1:-open}" in
+  open)    running || start; attach ;;
+  stop)    if running; then T kill-server; echo "MyOS закрыт, история сессий сохранена"; else echo "MyOS не запущен"; fi ;;
+  restart) running && { T kill-server; sleep 0.5; }; start; attach ;;
+  status)  if running; then echo "MyOS работает"; T list-panes -a -F '  #{@myos_sid} #{pane_current_command}' | grep -v -E '^  (sidebar|home|) ' ; else echo "MyOS не запущен"; fi ;;
+  logs)    tail -n 50 -f "$DATA/sidebar.log" ;;
+  -h|--help|help) sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *) echo "Не знаю команду «$1». Смотри: myos help" >&2; exit 1 ;;
+esac

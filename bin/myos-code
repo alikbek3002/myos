@@ -1,0 +1,13 @@
+#!/bin/bash
+# Панель кода MyOS: проводник yazi по папке проекта, файлы открываются в редакторе micro.
+# Настройки — свои, в ~/.myos (личные настройки yazi/micro не трогаем).
+dir="${1:-$PWD}"
+export EDITOR=micro VISUAL=micro
+export MICRO_CONFIG_HOME="$HOME/.myos/micro"
+export YAZI_CONFIG_HOME="$HOME/.myos/yazi"
+mkdir -p "$MICRO_CONFIG_HOME" "$YAZI_CONFIG_HOME"
+[ -f "$MICRO_CONFIG_HOME/settings.json" ] || cp "$(dirname "$(readlink -f "$0")")/../code/micro-settings.json" "$MICRO_CONFIG_HOME/settings.json"
+[ -f "$YAZI_CONFIG_HOME/theme.toml" ] || cp "$(dirname "$(readlink -f "$0")")/../code/theme.toml" "$YAZI_CONFIG_HOME/theme.toml"
+[ -f "$YAZI_CONFIG_HOME/yazi.toml" ] || cp "$(dirname "$(readlink -f "$0")")/../code/yazi.toml" "$YAZI_CONFIG_HOME/yazi.toml"
+cd "$dir" || { echo "Нет папки $dir"; read -r _; exit 1; }
+exec yazi "$dir"
