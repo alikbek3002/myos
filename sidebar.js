@@ -31,7 +31,13 @@ const logFile = path.join(DATA, 'sidebar.log');
 const log = (...a) => { try { fs.appendFileSync(logFile, new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {} };
 
 // ---------- tmux ----------
+// TMUX = «сокет,pid сервера,…» — сервер, внутри которого живёт эта панель
+const [SOCK_PATH, SERVER_PID] = (() => { const [f, pid] = (process.env.TMUX || '').split(','); return [f || '', Number(pid) || 0]; })();
+// macOS раз в сутки чистит /tmp и может удалить сокет: сервер жив, но невидим, и «myos» запускает второй.
+// Панель старого сервера тогда должна уступить: не держать порт хуков, не писать state.json, не командовать чужим tmux.
+let retired = false;
 function tmux(...args) {
+  if (retired) return null;
   try {
     return execFileSync('tmux', ['-L', SOCK, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).replace(/\n$/, '');
   } catch (e) {
@@ -66,9 +72,12 @@ let saveTimer = null;
 const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); };
 function saveNow() {
   clearTimeout(saveTimer);
-  const tmp = STATE_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-  fs.renameSync(tmp, STATE_FILE);
+  if (retired) return;
+  const tmp = `${STATE_FILE}.${process.pid}.tmp`; // свой у каждого процесса — иначе две панели мешают друг другу
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+    fs.renameSync(tmp, STATE_FILE);
+  } catch (e) { log('save', e.message); }
 }
 
 const uid = () => crypto.randomUUID();
@@ -321,7 +330,29 @@ function onExit(sid, code) {
 }
 
 // ---------- периодическая сверка с tmux ----------
+const isForeign = () => { const pid = Number(tmux('display-message', '-p', '#{pid}')); return !!(SERVER_PID && pid && pid !== SERVER_PID); };
+function retire() {
+  if (retired) return;
+  retired = true;
+  clearTimeout(saveTimer);
+  log(`retired: сокет занял другой сервер MyOS (мой pid ${SERVER_PID})`);
+  clearTimeout(listenTimer);
+  server.close();
+  server.closeAllConnections();
+}
+// сокет пропал — просим свой сервер создать его заново (SIGUSR1 — штатная возможность tmux)
+function reviveSocket() {
+  if (!SOCK_PATH || !SERVER_PID || fs.existsSync(SOCK_PATH)) return false;
+  log('socket lost, reviving');
+  try { fs.mkdirSync(path.dirname(SOCK_PATH), { recursive: true, mode: 0o700 }); process.kill(SERVER_PID, 'SIGUSR1'); } catch (e) { log('revive', e.message); }
+  return true;
+}
+// свежая дата — чистильщик /tmp не трогает файл
+const touchSocket = () => { if (retired || !SOCK_PATH) return; const now = new Date(); try { fs.utimesSync(SOCK_PATH, now, now); } catch {} };
+
 function tick() {
+  if (retired || reviveSocket()) return;
+  if (isForeign()) return retire();
   scanTmux();
   ensureSlot();
   const now = Date.now();
@@ -632,6 +663,8 @@ const COL = { off: 240, idle: 250, working: 75, waiting: 221, done: 78, error: 2
 // Цвет — по статусу; пока Claude работает — Клодик оглядывается по сторонам.
 const ICON_COL = { off: 130, idle: 173, working: 208, waiting: 221, done: 78, error: 203 };
 const ICON_W = 3;
+const STATUS_TEXT = { off: 'не запущена', idle: 'свободна', working: 'работает', waiting: 'ждёт ответа', done: 'готово', error: 'ошибка' };
+const STATUS_TAG = { working: 'работает', waiting: 'ждёт', done: 'готово', error: 'ошибка' };
 const LOOK = ['▛█▜', '▛█▛', '▛█▜', '▜█▜']; // прямо → вправо → прямо → влево
 let spinFrame = 0;
 const clawdFace = (st) => (st === 'working' ? LOOK[spinFrame % LOOK.length] : '▛█▜');
@@ -769,9 +802,12 @@ function render() {
   const liveN = state.sessions.filter((s) => isLive(s)).length;
   const legs = anyWorking && spinFrame % 2 ? CLAWD_WALK : CLAWD[2];
   const C = c256(173);
-  line(` ${C}${CLAWD[0]}${RESET}  ${BOLD}MyOS${RESET}`);
-  line(` ${C}${CLAWD[1]}${RESET}  ${DIM}${liveN ? `запущено: ${liveN}` : 'всё спит'}${RESET}`);
-  line(` ${C}${legs}${RESET}  ${bell}`);
+  // справа от Клодика: сводка, открытая сейчас сессия и её статус
+  const cur = findS(shownSid);
+  const curW = Math.max(4, w - 13);
+  line(` ${C}${CLAWD[0]}${RESET}  ${BOLD}MyOS${RESET} ${DIM}${liveN ? `запущено: ${liveN}` : 'всё спит'}${RESET} ${bell}`);
+  line(` ${C}${CLAWD[1]}${RESET}  ${cur ? `${c256(255)}${BOLD}${fit(cur.name, curW)}${RESET}` : `${DIM}сессия не открыта${RESET}`}`);
+  line(` ${C}${legs}${RESET}  ${retired ? `${c256(COL.error)}MyOS открыта в другом окне${RESET}` : portBusy ? `${c256(COL.error)}порт ${PORT} занят — нет статусов${RESET}` : cur ? `${c256(ICON_COL[cur.status] || 173)}● ${STATUS_TEXT[cur.status] || ''}${RESET}` : ''}`);
   const attn = state.sessions.filter((s) => ['waiting', 'done', 'error'].includes(s.status)).length;
   const top = buttonRow([
     { label: '+ Сессия', act: 'new', style: 'primary' },
@@ -781,7 +817,7 @@ function render() {
     { label: '⋯', act: 'menu' },
   ]);
   place(top, L.length); line(' ' + hoverize(top, L.length));
-  line(` ${claudeIcon('waiting')}${DIM} ждёт ${claudeIcon('done')}${DIM} готово ${claudeIcon('error')}${DIM} ошибка${RESET}`);
+  line(` ${c256(ICON_COL.working)}▛█▜${DIM} работает ${claudeIcon('waiting')}${DIM} ждёт ${claudeIcon('done')}${DIM} готово ${claudeIcon('error')}${DIM} ошибка${RESET}`);
 
   let footer;
   let footBtn = null;
@@ -868,7 +904,8 @@ function render() {
       let txt;
       if (r.s) {
         const s = r.s;
-        const t = ago(act(s));
+        const tag = STATUS_TAG[s.status];
+        const t = tag || ago(act(s));
         const shown = s.id === shownSid;
         const dragging = ui.drag && ui.drag.moved && ui.drag.sid === s.id;
         const bar = dragging ? `${c256(COL.waiting)}⇅${RESET}` : shown ? `${c256(COL.accent)}▌${RESET}` : ' ';
@@ -882,7 +919,7 @@ function render() {
         const ind = r.inFolder ? ' ' : '';
         const nameW = w - 8 - (ICON_W - 1) - width(t) - 1 - ind.length;
         const restW = Math.max(4, nameW - width(proj) - 3);
-        txt = `${bar}${DIM}${num || ' '}${RESET}${ind} ${claudeIcon(s.status)} ${projCol}${proj}${RESET}${DIM} · ${RESET}${nameCol}${fit(s.name, restW)}${RESET}${sel ? bg256(COL.sel) : ''} ${DIM}${t}${RESET}`;
+        txt = `${bar}${DIM}${num || ' '}${RESET}${ind} ${claudeIcon(s.status)} ${projCol}${proj}${RESET}${DIM} · ${RESET}${nameCol}${fit(s.name, restW)}${RESET}${sel ? bg256(COL.sel) : ''} ${tag ? c256(ICON_COL[s.status]) : DIM}${t}${RESET}`;
       } else if (r.folder) {
         const f = r.folder;
         const st = topStatus(r.sts);
@@ -903,7 +940,7 @@ function render() {
       }
       ui.rowMap[L.length] = { key: r.key };
       const hov = ui.hoverY === L.length && !sel;
-      line(drop && r.key === drop ? wrapBg(txt, 24) : sel ? wrapBg(txt, COL.sel) : hov ? wrapBg(txt, 235) : txt);
+      line(drop && r.key === drop ? wrapBg(txt, 24) : r.s && r.s.id === shownSid ? wrapBg(txt, 238) : sel ? wrapBg(txt, 236) : hov ? wrapBg(txt, 235) : txt);
     });
   }
 
@@ -1367,8 +1404,15 @@ const server = http.createServer((req, res) => {
   else if (url.pathname === '/respawn') { const s = findS(sid); if (s) { startPane(s); if (shownSid === s.id) tmux('select-pane', '-t', panes.get(s.id).pane); scanTmux(); render(); } }
   else if (url.pathname === '/key') onGlobalKey(String(url.searchParams.get('k') || ''));
 });
-server.on('error', (e) => { log('http', e.message); console.error('MyOS: порт ' + PORT + ' занят — ' + e.message); });
-server.listen(PORT, '127.0.0.1');
+// порт занят — статусы не придут: показываем это в шапке и пробуем снова, пока не освободится
+let portBusy = false, listenTimer = null;
+const listen = () => { if (!retired) server.listen(PORT, '127.0.0.1'); };
+server.on('error', (e) => {
+  if (!portBusy) { log('http', e.message); portBusy = true; render(); }
+  clearTimeout(listenTimer); listenTimer = setTimeout(listen, 2000);
+});
+server.on('listening', () => { if (portBusy) { log('http порт освободился'); portBusy = false; render(); } });
+if (isForeign()) retire(); else listen();
 
 // ---------- запуск ----------
 // Глобальные клавиши: работают и в панели, и внутри Claude.
@@ -1466,7 +1510,7 @@ if (process.stdin.isTTY) {
   });
 }
 
-if (SELF) { setupTmuxKeys(); scanTmux(); ensureSlot(); lastWinW = winWidth(); applyWidth(); }
+if (SELF && !retired) { touchSocket(); setInterval(touchSocket, 3600e3); setupTmuxKeys(); scanTmux(); ensureSlot(); lastWinW = winWidth(); applyWidth(); }
 tick();
 setInterval(tick, 1500);
 // анимация Клодика: 2 кадра в секунду — глазу хватает, а Терминал и WindowServer не грузятся

@@ -13,7 +13,16 @@ SOCK="${MYOS_SOCKET:-myos}"
 mkdir -p "$DATA"
 
 T() { tmux -L "$SOCK" -f "$APP_DIR/tmux.conf" "$@"; }
-running() { T has-session -t myos 2>/dev/null; }
+# macOS чистит /tmp и может удалить сокет живого tmux — тогда просим сервер создать его заново (SIGUSR1),
+# а не запускаем второй MyOS рядом с первым
+running() {
+  T has-session -t myos 2>/dev/null && return 0
+  local pid; pid="$(pgrep -n -f "^tmux -L $SOCK .*new-session -d -s myos-bg")" || return 1
+  mkdir -p -m 700 "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
+  kill -USR1 "$pid" 2>/dev/null || return 1
+  sleep 0.5
+  T has-session -t myos 2>/dev/null
+}
 
 need() {
   command -v tmux >/dev/null || { echo "Нужен tmux: brew install tmux" >&2; exit 1; }
@@ -46,7 +55,7 @@ case "${1:-open}" in
   open)    running || start; attach ;;
   stop)    if running; then T kill-server; echo "MyOS закрыт, история сессий сохранена"; else echo "MyOS не запущен"; fi ;;
   restart) running && { T kill-server; sleep 0.5; }; start; attach ;;
-  status)  if running; then echo "MyOS работает"; T list-panes -a -F '  #{@myos_sid} #{pane_current_command}' | grep -v -E '^  (sidebar|home|) ' ; else echo "MyOS не запущен"; fi ;;
+  status)  if running; then echo "MyOS работает"; T list-panes -a -F '  #{@myos_sid} #{pane_current_command}' | grep -v -E '^  (sidebar|home)? ' ; else echo "MyOS не запущен"; fi ;;
   logs)    tail -n 50 -f "$DATA/sidebar.log" ;;
   -h|--help|help) sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//' ;;
   *) echo "Не знаю команду «$1». Смотри: myos help" >&2; exit 1 ;;
